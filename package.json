@@ -1,0 +1,10 @@
+{
+  "name": "verify-dependabot-pr-sandbox",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sandbox for live-testing the verify-dependabot-pr quickstart.",
+  "dependencies": {
+    "semver": "7.7.0",
+    "uuid": "9.0.0"
+  }
+}

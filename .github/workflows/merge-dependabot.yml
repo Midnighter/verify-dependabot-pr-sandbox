@@ -1,0 +1,87 @@
+name: Merge Dependabot PR
+
+# Runs from the default branch, never from the pull request, so a push to a
+# Dependabot branch cannot change what this workflow does. It checks out no
+# code from the pull request and runs none.
+on: # zizmor: ignore[dangerous-triggers] runs no code from the pull request
+  workflow_run:
+    # Every workflow whose checks the branch rules require. Each completed run
+    # tries the merge, and GitHub accepts it only once every required check on
+    # the head commit has passed.
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  verify:
+    # The actor only saves a run on other pull requests; the action decides.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+      head-sha: ${{ steps.verify.outputs.head-sha }}
+    steps:
+      - name: Verify Dependabot PR
+        id: verify
+        uses: Midnighter/verify-dependabot-pr@78b332efb96437b9bf2f54830d5830972d8dfd52 # 0.4.0
+        with:
+          pr-number: ${{ github.event.workflow_run.pull_requests[0].number }}
+          head-sha: ${{ github.event.workflow_run.head_sha }}
+
+  merge:
+    needs: [verify]
+    if: needs.verify.outputs.verified == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    # Several workflows can finish at once; one merge attempt at a time.
+    concurrency:
+      group: merge-dependabot-${{ github.event.workflow_run.pull_requests[0].number }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      HEAD_SHA: ${{ needs.verify.outputs.head-sha }}
+    steps:
+      - name: Merge the verified commit if it is a patch or minor update
+        run: |
+          if ! [[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "::error::The action returned no verified head commit."
+            exit 1
+          fi
+
+          # The action verified every commit as Dependabot's, so this message
+          # is Dependabot's own metadata. A grouped update lists several.
+          types=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}" --jq .commit.message |
+            sed -n 's/^ *update-type: *//p')
+          if [ -z "$types" ] || grep -qvxE 'version-update:semver-(patch|minor)' <<<"$types"; then
+            echo "::notice::Not only patch or minor updates (${types:-none listed}); leaving it for review."
+            exit 0
+          fi
+
+          # Merge only once nothing blocks it, so the runs that finish before
+          # the last required check do not fail. GitHub enforces the rules
+          # either way; this only decides when to ask.
+          for _ in 1 2 3 4 5 6; do
+            status=$(gh pr view "$PR_NUMBER" --json state,mergeStateStatus \
+              --jq '.state + " " + .mergeStateStatus')
+            [ "$status" != "OPEN UNKNOWN" ] && break
+            sleep 5
+          done
+          if [ "$status" != "OPEN CLEAN" ]; then
+            echo "::notice::Not merging yet: ${status}. A later run tries again."
+            exit 0
+          fi
+
+          # Fails if anyone pushed since the action verified the head commit.
+          gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"

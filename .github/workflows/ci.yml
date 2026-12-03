@@ -10,12 +10,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: npm ci --ignore-scripts
-      # Stands in for a slow test suite, so auto-merge stays pending for a while.
-      - run: sleep 600
+      # Fails on any debug update, so auto-merge stays pending on its pull request.
+      - run: test "$(node -p "require('debug/package.json').version")" = 4.3.0
       - run: node -e "require('semver'); require('uuid'); console.log('ok')"

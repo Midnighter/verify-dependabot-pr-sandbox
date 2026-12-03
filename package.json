@@ -5,6 +5,7 @@
   "description": "Sandbox for live-testing the verify-dependabot-pr quickstart.",
   "dependencies": {
     "semver": "7.8.6",
-    "uuid": "9.0.0"
+    "uuid": "9.0.0",
+    "ms": "2.0.0"
   }
 }

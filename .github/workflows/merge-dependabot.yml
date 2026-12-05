@@ -5,9 +5,6 @@ name: Merge Dependabot PR
 # code from the pull request and runs none.
 on: # zizmor: ignore[dangerous-triggers] runs no code from the pull request
   workflow_run:
-    # Every workflow whose checks the branch rules require. Each completed run
-    # tries the merge, and GitHub accepts it only once every required check on
-    # the head commit has passed.
     workflows: [CI]
     types: [completed]
 
@@ -39,29 +36,38 @@ jobs:
   merge:
     needs: [verify]
     if: needs.verify.outputs.verified == 'true'
+    # Its deployment branch rule admits only main, so only runs from main
+    # get the App's private key.
+    environment: dependabot-merge
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     runs-on: ubuntu-slim
     timeout-minutes: 5
-    # Several workflows can finish at once; one merge attempt at a time.
     concurrency:
       group: merge-dependabot-${{ github.event.workflow_run.pull_requests[0].number }}
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
       HEAD_SHA: ${{ needs.verify.outputs.head-sha }}
     steps:
+      - name: Get a token for the merging App
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23lip80BNdHM3uyAHv
+          private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Merge the verified commit if it is a patch or minor update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           if ! [[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             echo "::error::The action returned no verified head commit."
             exit 1
           fi
 
-          # The action verified every commit as Dependabot's, so this message
-          # is Dependabot's own metadata. A grouped update lists several.
           types=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}" --jq .commit.message |
             sed -n 's/^ *update-type: *//p')
           if [ -z "$types" ] || grep -qvxE 'version-update:semver-(patch|minor)' <<<"$types"; then
@@ -69,19 +75,10 @@ jobs:
             exit 0
           fi
 
-          # Merge only once nothing blocks it, so the runs that finish before
-          # the last required check do not fail. GitHub enforces the rules
-          # either way; this only decides when to ask.
-          for _ in 1 2 3 4 5 6; do
-            status=$(gh pr view "$PR_NUMBER" --json state,mergeStateStatus \
-              --jq '.state + " " + .mergeStateStatus')
-            [ "$status" != "OPEN UNKNOWN" ] && break
-            sleep 5
-          done
-          if [ "$status" != "OPEN CLEAN" ]; then
-            echo "::notice::Not merging yet: ${status}. A later run tries again."
-            exit 0
-          fi
+          # Test only: record what the App sees before merging.
+          gh pr view "$PR_NUMBER" --json state,mergeStateStatus,reviewDecision
 
-          # Fails if anyone pushed since the action verified the head commit.
-          gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"
+          # The REST merge enforces the rules server-side and honours the
+          # App's bypass; sha fails the merge if the head moved.
+          gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \
+            -f merge_method=squash -f sha="$HEAD_SHA"

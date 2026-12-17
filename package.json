@@ -4,6 +4,7 @@
   "private": true,
   "description": "Sandbox for live-testing the verify-dependabot-pr quickstart.",
   "dependencies": {
+    "braces": "3.0.2",
     "debug": "4.4.3",
     "minimist": "1.2.5",
     "ms": "2.1.3",

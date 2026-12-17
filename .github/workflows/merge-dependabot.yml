@@ -8,7 +8,7 @@ on: # zizmor: ignore[dangerous-triggers] runs no code from the pull request
     # Every workflow whose checks the branch rules require. Each completed run
     # tries the merge, and GitHub accepts it only once every required check on
     # the head commit has passed.
-    workflows: [CI, Quick check] # TEMP-ERRTEST
+    workflows: [CI]
     types: [completed]
 
 permissions: {}
@@ -45,7 +45,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-slim
-    timeout-minutes: 60 # TEMP-ERRTEST
+    timeout-minutes: 5
     # Several workflows can finish at once; one merge attempt at a time.
     concurrency:
       group: merge-dependabot-${{ github.event.workflow_run.pull_requests[0].number }}
@@ -68,8 +68,6 @@ jobs:
       - name: Merge the verified commit if it is a patch or minor update
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          WR_NAME: ${{ github.event.workflow_run.name }} # TEMP-ERRTEST
-          WR_BRANCH: ${{ github.event.workflow_run.head_branch }} # TEMP-ERRTEST
         run: |
           if ! [[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             echo "::error::The action returned no verified head commit."
@@ -109,32 +107,6 @@ jobs:
             echo "::notice::Not only patch or minor updates (${types:-none listed}); leaving it for review."
             exit 0
           fi
-
-          # TEMP-ERRTEST begin: probes for the error-handling live test.
-          probe() {
-            echo "::group::probe $*"
-            gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" "$@" 2>&1 && echo "PROBE MERGED"
-            echo "exit=$?"; echo "::endgroup::"
-          }
-          gh pr view "$PR_NUMBER" --json state,mergeStateStatus,headRefOid
-          if [ "$WR_NAME" = CI ] && [[ "$WR_BRANCH" == dependabot/npm_and_yarn/tiny-invariant-* ]]; then
-            probe -f merge_method=merge -f sha="$HEAD_SHA"
-            probe -f merge_method=rebase -f sha="$HEAD_SHA"
-          fi
-          if [ "$WR_NAME" = CI ] && [[ "$WR_BRANCH" == dependabot/npm_and_yarn/mri-* ]]; then
-            echo "Waiting for the head to move off $HEAD_SHA"
-            for _ in $(seq 660); do
-              head=$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq .head.sha)
-              [ "$head" != "$HEAD_SHA" ] && break
-              sleep 5
-            done
-            echo "Head is now $head ($(date -u +%T))"
-            probe -f merge_method=squash -f sha="$HEAD_SHA"
-            gh pr view "$PR_NUMBER" --json state,mergeStateStatus,headRefOid
-            sleep 150
-            gh pr view "$PR_NUMBER" --json state,mergeStateStatus,headRefOid
-          fi
-          # TEMP-ERRTEST end.
 
           # GitHub still enforces every rule the App cannot bypass, and
           # answers 405 while one blocks the merge, such as a required check

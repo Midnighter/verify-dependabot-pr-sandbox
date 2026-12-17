@@ -63,7 +63,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           # Uncomment if you granted the App Workflows permission (step 1).
-          permission-workflows: write
+          # permission-workflows: write
 
       - name: Merge the verified commit if it is a patch or minor update
         env:

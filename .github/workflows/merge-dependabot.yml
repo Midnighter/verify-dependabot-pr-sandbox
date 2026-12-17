@@ -112,7 +112,7 @@ jobs:
           # answers 405 while one blocks the merge, such as a required check
           # still running; a later run tries again. sha makes it answer 409
           # if anyone pushed since the action verified the head, which fails.
-          if ! out=$(gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \\
+          if ! out=$(gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \
               -f merge_method=squash -f sha="$HEAD_SHA" 2>&1); then
             if grep -q '(HTTP 405)' <<<"$out"; then
               echo "::notice::Not merging yet: ${out}"

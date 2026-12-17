@@ -5,6 +5,9 @@ name: Merge Dependabot PR
 # code from the pull request and runs none.
 on: # zizmor: ignore[dangerous-triggers] runs no code from the pull request
   workflow_run:
+    # Every workflow whose checks the branch rules require. Each completed run
+    # tries the merge, and GitHub accepts it only once every required check on
+    # the head commit has passed.
     workflows: [CI]
     types: [completed]
 
@@ -36,13 +39,14 @@ jobs:
   merge:
     needs: [verify]
     if: needs.verify.outputs.verified == 'true'
-    # Its deployment branch rule admits only main, so only runs from main
-    # get the App's private key.
+    # Only runs from the default branch can deploy to this environment, so
+    # only they get the App's private key.
     environment: dependabot-merge
     permissions:
       contents: read
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    # Several workflows can finish at once; one merge attempt at a time.
     concurrency:
       group: merge-dependabot-${{ github.event.workflow_run.pull_requests[0].number }}
     env:
@@ -54,10 +58,12 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: Iv23lip80BNdHM3uyAHv
+          client-id: ${{ vars.MERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          # Uncomment if you granted the App Workflows permission (step 1).
+          # permission-workflows: write
 
       - name: Merge the verified commit if it is a patch or minor update
         env:
@@ -68,17 +74,50 @@ jobs:
             exit 1
           fi
 
-          types=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}" --jq .commit.message |
-            sed -n 's/^ *update-type: *//p')
+          # The action verified every commit as Dependabot's, so this message
+          # is Dependabot's own metadata. It lists each update's type, except
+          # in a security update, whose type follows from the versions in its
+          # "Updates `name` from x to y" or "Bumps name from x to y." line,
+          # as dependabot/fetch-metadata works it out. A dependency with
+          # neither prints "unknown", and the update is left for review.
+          types=$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}" --jq .commit.message | awk '
+            function kind(from, to,  f, t) {
+              sub(/^v/, "", from); sub(/^v/, "", to)
+              if (from == to) return "unknown"
+              split(from, f, "."); split(to, t, ".")
+              if (f[1] != t[1]) return "version-update:semver-major"
+              if (f[2] != t[2]) return "version-update:semver-minor"
+              return "version-update:semver-patch"
+            }
+            function flush() { if (name != "" && !typed) untyped[name]++; name = "" }
+            /^---$/ { yaml = 1; next }
+            /^\.\.\.$/ { flush(); yaml = 0; next }
+            yaml && /^- dependency-name: / { flush(); name = $3; gsub(/"/, "", name); typed = 0; next }
+            yaml && /^  update-type: / { typed = 1; print $2; next }
+            !yaml && /^Updates `[^`]+` from [^ ]+ to [^ ]+$/ {
+              n = $2; gsub(/`/, "", n); found[n]++; print kind($4, $6); next
+            }
+            !yaml && /^Bumps [^ ]+ from [^ ]+ to [^ ]+\.$/ {
+              n = $2; sub(/^\[/, "", n); sub(/\].*/, "", n); v = $6; sub(/\.$/, "", v)
+              found[n]++; print kind($4, v); next
+            }
+            END { flush(); for (n in untyped) if (found[n] < untyped[n]) print "unknown: " n }
+          ')
           if [ -z "$types" ] || grep -qvxE 'version-update:semver-(patch|minor)' <<<"$types"; then
             echo "::notice::Not only patch or minor updates (${types:-none listed}); leaving it for review."
             exit 0
           fi
 
-          # Test only: record what the App sees before merging.
-          gh pr view "$PR_NUMBER" --json state,mergeStateStatus,reviewDecision
-
-          # The REST merge enforces the rules server-side and honours the
-          # App's bypass; sha fails the merge if the head moved.
-          gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \
-            -f merge_method=squash -f sha="$HEAD_SHA"
+          # GitHub still enforces every rule the App cannot bypass, and
+          # answers 405 while one blocks the merge, such as a required check
+          # still running; a later run tries again. sha makes it answer 409
+          # if anyone pushed since the action verified the head, which fails.
+          if ! out=$(gh api --method PUT "repos/${GH_REPO}/pulls/${PR_NUMBER}/merge" \\
+              -f merge_method=squash -f sha="$HEAD_SHA" 2>&1); then
+            if grep -q '(HTTP 405)' <<<"$out"; then
+              echo "::notice::Not merging yet: ${out}"
+              exit 0
+            fi
+            echo "::error::${out}"
+            exit 1
+          fi

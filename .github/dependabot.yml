@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # TEMP-ERRTEST: edited to start a version-update run.
+  # TEMP-ERRTEST: edited again to start a version-update run.
   - package-ecosystem: npm
     directory: /
     schedule:

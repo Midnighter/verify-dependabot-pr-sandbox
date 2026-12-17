@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   quick:
-    if: startsWith(github.head_ref, 'dependabot/npm_and_yarn/kleur-')
+    if: startsWith(github.head_ref, 'dependabot/npm_and_yarn/tiny-invariant-')
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:

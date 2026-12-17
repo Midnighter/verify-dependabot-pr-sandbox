@@ -117,7 +117,7 @@ jobs:
             echo "exit=$?"; echo "::endgroup::"
           }
           gh pr view "$PR_NUMBER" --json state,mergeStateStatus,headRefOid
-          if [ "$WR_NAME" = CI ] && [[ "$WR_BRANCH" == dependabot/npm_and_yarn/kleur-* ]]; then
+          if [ "$WR_NAME" = CI ] && [[ "$WR_BRANCH" == dependabot/npm_and_yarn/tiny-invariant-* ]]; then
             probe -f merge_method=merge -f sha="$HEAD_SHA"
             probe -f merge_method=rebase -f sha="$HEAD_SHA"
           fi
